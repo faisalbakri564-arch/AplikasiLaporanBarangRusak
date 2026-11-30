@@ -1,9 +1,11 @@
 package com.guardian.laporan.controller;
 
+import com.guardian.laporan.repository.AdminConfigRepository;
 import com.guardian.laporan.repository.LaporanRepository;
 import com.guardian.laporan.repository.TokoRepository;
 import com.guardian.laporan.service.ExcelReaderService;
 import com.guardian.laporan.service.SupabaseStorageService;
+import com.guardian.laporan.model.AdminConfig;
 import com.guardian.laporan.model.Laporan;
 import com.guardian.laporan.model.Toko;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,10 +42,21 @@ public class StoreController {
     @Autowired
     private TokoRepository tokoRepository;
     @Autowired
+    private AdminConfigRepository adminConfigRepository;
+    @Autowired
     private SupabaseStorageService supabaseStorageService;
 
     @PostConstruct
-    public void initDataToko() {
+    public void initDataAwal() {
+        // Inisialisasi akun Area Manager default jika belum ada di database
+        if (adminConfigRepository.count() == 0) {
+            AdminConfig amDefault = new AdminConfig();
+            amDefault.setUsername("effi");
+            amDefault.setPassword("123");
+            adminConfigRepository.save(amDefault);
+        }
+
+        // Inisialisasi data toko awal jika database kosong
         if (tokoRepository.count() == 0) {
             String[][] dataAwal = {
                     {"6082", "GUARDIAN BALIKPAPAN SUPERBLOCK", "guardian_superblock@dfiretailgroup.com"},
@@ -61,7 +74,6 @@ public class StoreController {
                 tokoRepository.save(tokoBaru);
             }
         } else {
-            // Pastikan data toko yang sudah ada di database otomatis terisi default 123456 jika masih kosong
             for (Toko t : tokoRepository.findAll()) {
                 if (t.getPassword() == null || t.getPassword().trim().isEmpty()) {
                     t.setPassword("123456");
@@ -83,13 +95,22 @@ public class StoreController {
         String cleanUser = username != null ? username.trim() : "";
         String cleanPass = password != null ? password.trim() : "";
 
-        // Login Area Manager (AM) - Ubah "123" di bawah ini jika ingin mengganti password AM
-        if (cleanUser.equalsIgnoreCase("effi") && "123".equals(cleanPass)) {
-            session.setAttribute("role", "AM");
-            return "redirect:/dashboard-am";
+        // 1. Cek Login Area Manager (AM) dari Database
+        for (AdminConfig am : adminConfigRepository.findAll()) {
+            if (am.getUsername() != null && am.getUsername().equalsIgnoreCase(cleanUser)) {
+                String validAmPass = (am.getPassword() == null || am.getPassword().trim().isEmpty())
+                        ? "123"
+                        : am.getPassword().trim();
+                if (validAmPass.equals(cleanPass)) {
+                    session.setAttribute("role", "AM");
+                    session.setAttribute("amUsername", am.getUsername());
+                    session.setAttribute("isDefaultAmPassword", "123".equals(validAmPass));
+                    return "redirect:/dashboard-am";
+                }
+            }
         }
 
-        // Login Toko dengan password (default 123456 atau password kustom toko)
+        // 2. Cek Login Toko
         String cleanStoreCode = cleanUser.replaceFirst("^0+(?!$)", "").trim();
         Toko toko = tokoRepository.findById(cleanStoreCode).orElse(null);
         if (toko != null) {
@@ -105,6 +126,49 @@ public class StoreController {
             }
         }
         return "redirect:/?error=Unauthorized";
+    }
+
+    // ==========================================
+    // UBAH PASSWORD AREA MANAGER (AM)
+    // ==========================================
+    @PostMapping("/am/ubah-password")
+    public String ubahPasswordAM(@RequestParam("oldPassword") String oldPassword,
+                                 @RequestParam("newPassword") String newPassword,
+                                 @RequestParam("confirmPassword") String confirmPassword,
+                                 HttpSession session) {
+        if (!"AM".equals(session.getAttribute("role"))) return "redirect:/";
+
+        String amUsername = (String) session.getAttribute("amUsername");
+        if (amUsername == null) amUsername = "effi";
+
+        AdminConfig am = adminConfigRepository.findById(amUsername).orElse(null);
+        if (am == null) {
+            am = new AdminConfig();
+            am.setUsername("effi");
+            am.setPassword("123");
+        }
+
+        String currentPass = (am.getPassword() == null || am.getPassword().trim().isEmpty())
+                ? "123"
+                : am.getPassword().trim();
+
+        if (!currentPass.equals(oldPassword != null ? oldPassword.trim() : "")) {
+            return "redirect:/dashboard-am?pwError=Password+lama+AM+tidak+sesuai";
+        }
+
+        if (newPassword == null || newPassword.trim().length() < 4) {
+            return "redirect:/dashboard-am?pwError=Password+baru+minimal+4+karakter";
+        }
+
+        if (!newPassword.trim().equals(confirmPassword != null ? confirmPassword.trim() : "")) {
+            return "redirect:/dashboard-am?pwError=Konfirmasi+password+baru+tidak+cocok";
+        }
+
+        am.setPassword(newPassword.trim());
+        adminConfigRepository.save(am);
+        session.setAttribute("isDefaultAmPassword", "123".equals(newPassword.trim()));
+
+        return "redirect:/dashboard-am?pwSuccess=Password+Area+Manager+berhasil+diubah";
     }
 
     // ==========================================
@@ -150,7 +214,7 @@ public class StoreController {
         return "redirect:/";
     }
 
-    // Helper Filter Tanggal (Mendukung Semua, Mingguan, Bulanan, dan Pilih Tanggal)
+    // Helper Filter Tanggal
     private boolean isMatchDateFilter(LocalDate tanggalInput, String filter, String startDate, String endDate) {
         if (tanggalInput == null) return false;
 
@@ -287,6 +351,7 @@ public class StoreController {
         model.addAttribute("currentFilter", filter);
         model.addAttribute("startDate", startDate);
         model.addAttribute("endDate", endDate);
+        model.addAttribute("isDefaultAmPassword", Boolean.TRUE.equals(session.getAttribute("isDefaultAmPassword")));
 
         return "dashboard-am";
     }
@@ -304,10 +369,21 @@ public class StoreController {
         t.setStoreName(storeName.trim());
         t.setEmail(email.trim());
         if (t.getPassword() == null || t.getPassword().trim().isEmpty()) {
-            t.setPassword("123456"); // Password default untuk toko baru
+            t.setPassword("123456");
         }
         tokoRepository.save(t);
         return "redirect:/dashboard-am";
+    }
+
+    @GetMapping("/am/reset-password/{id}")
+    public String resetPasswordToko(@PathVariable("id") String id, HttpSession session) {
+        if (!"AM".equals(session.getAttribute("role"))) return "redirect:/";
+        Toko t = tokoRepository.findById(id).orElse(null);
+        if (t != null) {
+            t.setPassword("123456");
+            tokoRepository.save(t);
+        }
+        return "redirect:/dashboard-am?pwSuccess=Password+toko+" + id + "+direset+ke+123456";
     }
 
     @GetMapping("/am/hapus-toko/{id}")
@@ -576,7 +652,7 @@ public class StoreController {
         List<Laporan> filteredList = new ArrayList<>();
         for (Laporan lap : laporanRepository.findAll()) {
             if (storeCode.equals(lap.getStoreCode()) &&
-                isMatchDateFilter(lap.getTanggalInput(), "semua", startDate, endDate)) {
+                    isMatchDateFilter(lap.getTanggalInput(), "semua", startDate, endDate)) {
                 filteredList.add(lap);
             }
         }
@@ -716,7 +792,7 @@ public class StoreController {
         List<Laporan> laporanToko = new ArrayList<>();
         for (Laporan l : laporanRepository.findAll()) {
             if (storeCode.equals(l.getStoreCode()) &&
-                isMatchDateFilter(l.getTanggalInput(), "semua", startDate, endDate)) {
+                    isMatchDateFilter(l.getTanggalInput(), "semua", startDate, endDate)) {
                 laporanToko.add(l);
             }
         }
@@ -759,7 +835,6 @@ public class StoreController {
                 publicUrl = supabaseStorageService.uploadFile(foto);
             }
 
-            // Cari detail produk berdasarkan input (bisa berupa Barcode atau Article/Title)
             Map<String, Object> detailMaster = excelReaderService.getDetailBarang(storeCode, plu);
 
             String resolvedTitle = (detailMaster.get("title") != null && !detailMaster.get("title").toString().isEmpty())
@@ -773,7 +848,7 @@ public class StoreController {
 
             Laporan lap = new Laporan();
             lap.setStoreCode(storeCode);
-            lap.setPlu(resolvedTitle); // Simpan Title/Article 7 digit ke kolom PLU
+            lap.setPlu(resolvedTitle);
             lap.setNamaBarang(namaBarang);
             lap.setExpiredDate(expiredDate);
             lap.setLdc(ldcAngka);
