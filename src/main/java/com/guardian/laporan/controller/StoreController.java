@@ -57,7 +57,16 @@ public class StoreController {
                 tokoBaru.setStoreCode(t[0]);
                 tokoBaru.setStoreName(t[1]);
                 tokoBaru.setEmail(t[2]);
+                tokoBaru.setPassword("123456");
                 tokoRepository.save(tokoBaru);
+            }
+        } else {
+            // Pastikan data toko yang sudah ada di database otomatis terisi default 123456 jika masih kosong
+            for (Toko t : tokoRepository.findAll()) {
+                if (t.getPassword() == null || t.getPassword().trim().isEmpty()) {
+                    t.setPassword("123456");
+                    tokoRepository.save(t);
+                }
             }
         }
     }
@@ -71,19 +80,68 @@ public class StoreController {
     public String prosesLogin(@RequestParam("username") String username,
                               @RequestParam(value = "password", required = false) String password,
                               HttpSession session) {
-        if (username.equalsIgnoreCase("effi") && "123".equals(password)) {
+        String cleanUser = username != null ? username.trim() : "";
+        String cleanPass = password != null ? password.trim() : "";
+
+        // Login Area Manager (AM) - Ubah "123" di bawah ini jika ingin mengganti password AM
+        if (cleanUser.equalsIgnoreCase("effi") && "123".equals(cleanPass)) {
             session.setAttribute("role", "AM");
             return "redirect:/dashboard-am";
         }
 
-        String cleanStoreCode = username.replaceFirst("^0+(?!$)", "").trim();
+        // Login Toko dengan password (default 123456 atau password kustom toko)
+        String cleanStoreCode = cleanUser.replaceFirst("^0+(?!$)", "").trim();
         Toko toko = tokoRepository.findById(cleanStoreCode).orElse(null);
         if (toko != null) {
-            session.setAttribute("storeCode", cleanStoreCode);
-            session.setAttribute("role", "Store");
-            return "redirect:/form-laporan";
+            String validPassword = (toko.getPassword() == null || toko.getPassword().trim().isEmpty())
+                    ? "123456"
+                    : toko.getPassword().trim();
+
+            if (validPassword.equals(cleanPass)) {
+                session.setAttribute("storeCode", cleanStoreCode);
+                session.setAttribute("role", "Store");
+                session.setAttribute("isDefaultPassword", "123456".equals(validPassword));
+                return "redirect:/form-laporan";
+            }
         }
         return "redirect:/?error=Unauthorized";
+    }
+
+    // ==========================================
+    // UBAH PASSWORD OLEH TOKO
+    // ==========================================
+    @PostMapping("/toko/ubah-password")
+    public String ubahPasswordToko(@RequestParam("oldPassword") String oldPassword,
+                                   @RequestParam("newPassword") String newPassword,
+                                   @RequestParam("confirmPassword") String confirmPassword,
+                                   HttpSession session) {
+        String storeCode = (String) session.getAttribute("storeCode");
+        if (storeCode == null) return "redirect:/";
+
+        Toko toko = tokoRepository.findById(storeCode).orElse(null);
+        if (toko == null) return "redirect:/";
+
+        String currentPass = (toko.getPassword() == null || toko.getPassword().trim().isEmpty())
+                ? "123456"
+                : toko.getPassword().trim();
+
+        if (!currentPass.equals(oldPassword != null ? oldPassword.trim() : "")) {
+            return "redirect:/form-laporan?pwError=Password+lama+tidak+sesuai";
+        }
+
+        if (newPassword == null || newPassword.trim().length() < 4) {
+            return "redirect:/form-laporan?pwError=Password+baru+minimal+4+karakter";
+        }
+
+        if (!newPassword.trim().equals(confirmPassword != null ? confirmPassword.trim() : "")) {
+            return "redirect:/form-laporan?pwError=Konfirmasi+password+baru+tidak+cocok";
+        }
+
+        toko.setPassword(newPassword.trim());
+        tokoRepository.save(toko);
+        session.setAttribute("isDefaultPassword", "123456".equals(newPassword.trim()));
+
+        return "redirect:/form-laporan?pwSuccess=Password+berhasil+diubah";
     }
 
     @GetMapping("/logout")
@@ -238,10 +296,16 @@ public class StoreController {
                              @RequestParam("storeName") String storeName,
                              @RequestParam("email") String email, HttpSession session) {
         if (!"AM".equals(session.getAttribute("role"))) return "redirect:/";
-        Toko t = new Toko();
-        t.setStoreCode(storeCode.trim());
+        String cleanCode = storeCode.trim();
+        Toko existing = tokoRepository.findById(cleanCode).orElse(null);
+
+        Toko t = (existing != null) ? existing : new Toko();
+        t.setStoreCode(cleanCode);
         t.setStoreName(storeName.trim());
         t.setEmail(email.trim());
+        if (t.getPassword() == null || t.getPassword().trim().isEmpty()) {
+            t.setPassword("123456"); // Password default untuk toko baru
+        }
         tokoRepository.save(t);
         return "redirect:/dashboard-am";
     }
@@ -278,7 +342,6 @@ public class StoreController {
             mapNamaToko.put(t.getStoreCode(), t.getStoreName());
         }
 
-        // Hitung total WO & Markdown khusus status APPROVED per toko (berdasarkan LDC)
         Map<String, Double> approvedWoPerToko = new HashMap<>();
         Map<String, Double> approvedMdPerToko = new HashMap<>();
 
@@ -301,7 +364,6 @@ public class StoreController {
             DataFormat dataFormat = workbook.createDataFormat();
             short numFmt = dataFormat.getFormat("#,##0");
 
-            // --- STYLES UNTUK SHEET SUMMARY ---
             Font boldFont = workbook.createFont();
             boldFont.setBold(true);
 
@@ -340,18 +402,13 @@ public class StoreController {
             numCellStyle.setDataFormat(numFmt);
             setThinBorders(numCellStyle);
 
-            // ==========================================
-            // SHEET 1: SUMMARY AREA (KHUSUS APPROVED)
-            // ==========================================
             Sheet summarySheet = workbook.createSheet("Summary Area");
 
-            // Baris 1: PERIODE
             Row rowPeriode = summarySheet.createRow(0);
             Cell cellPeriode = rowPeriode.createCell(0);
             cellPeriode.setCellValue("PERIODE : " + buildPeriodeLabel(filter, startDate, endDate));
             cellPeriode.setCellStyle(periodeStyle);
 
-            // Baris 2: Header Tabel
             String[] summaryHeaders = {"No", "Code", "Store", "Ajuan WO", "Ajuan Markdown 50%", "Total"};
             int[] summaryWidths = {6, 10, 42, 18, 22, 18};
             Row rowHeader = summarySheet.createRow(1);
@@ -363,8 +420,7 @@ public class StoreController {
                 summarySheet.setColumnWidth(i, summaryWidths[i] * 256);
             }
 
-            // Baris 3 dst: Data Per Toko dari Master Toko
-            int rowIdx = 2; // Index 2 = Baris 3 di Excel
+            int rowIdx = 2;
             int noUrut = 1;
             for (Toko toko : allToko) {
                 Row row = summarySheet.createRow(rowIdx);
@@ -405,8 +461,7 @@ public class StoreController {
                 rowIdx++;
             }
 
-            // Baris TOTAL di paling bawah
-            int lastDataExcelRow = rowIdx; // Baris terakhir data di Excel (1-based)
+            int lastDataExcelRow = rowIdx;
             Row totalRow = summarySheet.createRow(rowIdx);
             totalRow.setHeightInPoints(22);
 
@@ -441,9 +496,6 @@ public class StoreController {
                 cellGrandTotal.setCellValue(0);
             }
 
-            // ==========================================
-            // SHEET 2: DETAIL LAPORAN (RINCIAN ITEM)
-            // ==========================================
             Sheet detailSheet = workbook.createSheet("Detail Laporan");
             populateDetailSheet(detailSheet, workbook, filteredList, mapNamaToko);
 
@@ -556,9 +608,6 @@ public class StoreController {
     }
 
     // ==========================================
-    // DOWNLOAD TEMPLATE KOSONG BERITA ACARA (TOKO)
-    // ==========================================
-    // ==========================================
     // DOWNLOAD TEMPLATE BERITA ACARA (.XLSM MACRO)
     // ==========================================
     @GetMapping("/berita-acara/download-template")
@@ -583,6 +632,7 @@ public class StoreController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
     }
+
     // APPROVE & REJECT DENGAN REASON
     @GetMapping("/approve/{id}")
     public String approveLaporan(@PathVariable("id") Long id, HttpSession session) {
@@ -595,6 +645,7 @@ public class StoreController {
         }
         return "redirect:/dashboard-am";
     }
+
     @GetMapping("/approve-all/{storeCode}")
     public String approveAllByStore(@PathVariable("storeCode") String storeCode,
                                     @RequestParam(value = "filter", defaultValue = "semua") String filter,
@@ -651,6 +702,7 @@ public class StoreController {
     public String showFormPage(HttpSession session, Model model) {
         if (session.getAttribute("storeCode") == null) return "redirect:/";
         model.addAttribute("storeCode", session.getAttribute("storeCode"));
+        model.addAttribute("isDefaultPassword", Boolean.TRUE.equals(session.getAttribute("isDefaultPassword")));
         return "form-input";
     }
 
