@@ -15,9 +15,12 @@
         .sidebar p { margin: 0 0 12px 0; font-size: 14px; }
         .sidebar hr { border: none; border-top: 1px solid #444; width: 100%; margin: 0 0 12px 0; }
         .sidebar-nav { display: flex; flex-direction: column; gap: 6px; }
-        .sidebar a { color: white; text-decoration: none; padding: 11px 14px; border-radius: 4px; display: block; font-weight: bold; font-size: 14px; }
+        .sidebar a, .btn-ubah-pw-sidebar { color: white; text-decoration: none; padding: 11px 14px; border-radius: 4px; display: block; font-weight: bold; font-size: 14px; border: none; text-align: left; cursor: pointer; font-family: Arial, sans-serif; }
         .sidebar a:hover, .sidebar a.active { background: #f26522; }
-        .btn-logout { margin-top: auto; background: #d9534f; text-align: center; }
+        .sidebar-footer { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+        .btn-ubah-pw-sidebar { background: #34495e; width: 100%; }
+        .btn-ubah-pw-sidebar:hover { background: #46627f; }
+        .btn-logout { background: #d9534f; text-align: center; }
 
         /* Konten Utama */
         .main-content { flex: 1; padding: 25px; overflow-y: auto; }
@@ -25,9 +28,20 @@
         .card h2 { margin-top: 0; font-size: 20px; color: #222; }
         .form-group { margin-bottom: 15px; position: relative; }
         label { display: block; font-weight: bold; margin-bottom: 6px; color: #333; font-size: 14px; }
-        input[type="text"], input[type="date"], select, textarea {
+        input[type="text"], input[type="password"], input[type="file"], input[type="date"], select, textarea {
             width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px;
         }
+
+        /* Banner Pilihan Password Default (Ubah / Biarkan) */
+        .pw-banner {
+            background: #fff8e6; border: 1px solid #f5c26b; border-left: 5px solid #f26522;
+            padding: 12px 14px; border-radius: 6px; margin-bottom: 16px; font-size: 13px; color: #333;
+        }
+        .pw-banner-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+        .btn-pw-ubah { background: #f26522; color: white; border: none; padding: 7px 14px; border-radius: 4px; font-weight: bold; cursor: pointer; font-size: 13px; }
+        .btn-pw-biarkan { background: #6c757d; color: white; border: none; padding: 7px 14px; border-radius: 4px; font-weight: bold; cursor: pointer; font-size: 13px; }
+        .alert-pw-ok { background: #e8f8ed; color: #1e7e34; border-left: 4px solid #28a745; padding: 10px 12px; border-radius: 4px; margin-bottom: 14px; font-size: 13px; font-weight: bold; }
+        .alert-pw-err { background: #fdecea; color: #b52b27; border-left: 4px solid #d9534f; padding: 10px 12px; border-radius: 4px; margin-bottom: 14px; font-size: 13px; font-weight: bold; }
 
         /* Tombol Pilih Kamera / Galeri */
         .photo-btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -74,6 +88,14 @@
         #reader { width: 100%; min-height: 240px; overflow: hidden; border-radius: 4px; background: #000; }
         #reader video { width: 100% !important; height: auto !important; object-fit: cover; }
 
+        /* Modal Ubah Password */
+        .modal-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.55); justify-content: center; align-items: center; z-index: 1000; padding: 16px; }
+        .modal-box { background: white; padding: 22px; border-radius: 8px; width: 100%; max-width: 390px; box-shadow: 0 5px 15px rgba(0,0,0,0.25); }
+        .modal-box h3 { margin: 0 0 12px 0; color: #2c3e50; }
+        .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+        .btn-modal-batal { background: #777; color: white; border: none; padding: 9px 14px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        .btn-modal-simpan { background: #28a745; color: white; border: none; padding: 9px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+
         /* Tampilan Responsif Khusus HP */
         @media (max-width: 768px) {
             body { flex-direction: column; }
@@ -83,7 +105,9 @@
             .sidebar p { margin: 0; font-size: 13px; }
             .sidebar-nav { flex-direction: row; flex-wrap: wrap; gap: 6px; }
             .sidebar-nav a { flex: 1 1 auto; text-align: center; padding: 9px 8px; font-size: 13px; }
-            .btn-logout { margin-top: 8px; width: 100%; padding: 9px; font-size: 13px; }
+            .sidebar-footer { flex-direction: row; margin-top: 8px; }
+            .btn-ubah-pw-sidebar { flex: 1; text-align: center; padding: 9px; font-size: 13px; }
+            .btn-logout { flex: 1; padding: 9px; font-size: 13px; }
             .main-content { padding: 12px; }
             .card { padding: 16px; }
             .btn-scan, .btn-cek { flex: 1; text-align: center; }
@@ -102,11 +126,27 @@
         <a href="/summary-laporan">Summary Laporan</a>
         <a href="/berita-acara/download-template">Berita Acara</a>
     </div>
-    <a href="/logout" class="btn-logout">Logout</a>
+    <div class="sidebar-footer">
+        <button type="button" class="btn-ubah-pw-sidebar" onclick="openPasswordModal()">Ubah Password</button>
+        <a href="/logout" class="btn-logout">Logout</a>
+    </div>
 </div>
 
 <div class="main-content">
     <div class="card">
+        <!-- Notifikasi Ubah Password -->
+        <div th:if="${param.pwSuccess != null}" class="alert-pw-ok" th:text="${param.pwSuccess}"></div>
+        <div th:if="${param.pwError != null}" class="alert-pw-err" th:text="${param.pwError}"></div>
+
+        <!-- Opsi Ubah atau Biarkan saat masih menggunakan password default 123456 -->
+        <div id="defaultPwBanner" th:if="${isDefaultPassword}" class="pw-banner">
+            Toko Anda masih menggunakan password default (<strong>123456</strong>). Silakan pilih <strong>Ubah Password</strong> jika ingin menggantinya, atau klik <strong>Biarkan</strong> untuk tetap memakai password default.
+            <div class="pw-banner-actions">
+                <button type="button" class="btn-pw-ubah" onclick="openPasswordModal()">Ubah Password</button>
+                <button type="button" class="btn-pw-biarkan" onclick="dismissPwBanner()">Biarkan</button>
+            </div>
+        </div>
+
         <h2>Form Pengajuan Barang Rusak</h2>
         <form action="/submit-laporan" method="POST" enctype="multipart/form-data" onsubmit="return validateAndDisableSubmit()">
             <div class="form-group">
@@ -210,11 +250,57 @@
     </div>
 </div>
 
+<!-- Modal Ubah Password Toko -->
+<div id="passwordModal" class="modal-overlay">
+    <div class="modal-box">
+        <h3>Ubah Password Toko</h3>
+        <form action="/toko/ubah-password" method="POST">
+            <div class="form-group">
+                <label>Password Lama</label>
+                <input type="password" name="oldPassword" placeholder="Masukkan password lama (default: 123456)" required>
+            </div>
+            <div class="form-group">
+                <label>Password Baru</label>
+                <input type="password" name="newPassword" minlength="4" placeholder="Minimal 4 karakter" required>
+            </div>
+            <div class="form-group">
+                <label>Konfirmasi Password Baru</label>
+                <input type="password" name="confirmPassword" minlength="4" placeholder="Ketik ulang password baru" required>
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="btn-modal-batal" onclick="closePasswordModal()">Batal</button>
+                <button type="submit" class="btn-modal-simpan">Simpan Password</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
     let html5QrCode = null;
     let isProductValid = false;
     let hasPhotoSelected = false;
     let webCamStream = null;
+
+    window.addEventListener("DOMContentLoaded", () => {
+        const banner = document.getElementById("defaultPwBanner");
+        if (banner && sessionStorage.getItem("biarkanDefaultPw") === "true") {
+            banner.style.display = "none";
+        }
+    });
+
+    function dismissPwBanner() {
+        sessionStorage.setItem("biarkanDefaultPw", "true");
+        const banner = document.getElementById("defaultPwBanner");
+        if (banner) banner.style.display = "none";
+    }
+
+    function openPasswordModal() {
+        document.getElementById("passwordModal").style.display = "flex";
+    }
+
+    function closePasswordModal() {
+        document.getElementById("passwordModal").style.display = "none";
+    }
 
     function setActiveFotoInput(activeId) {
         ["kameraInput", "galeriInput", "webCamInput"].forEach(id => {
