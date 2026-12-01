@@ -48,38 +48,42 @@ public class StoreController {
 
     @PostConstruct
     public void initDataAwal() {
-        // Inisialisasi akun Area Manager default jika belum ada di database
-        if (adminConfigRepository.count() == 0) {
-            AdminConfig amDefault = new AdminConfig();
-            amDefault.setUsername("effi");
-            amDefault.setPassword("123");
-            adminConfigRepository.save(amDefault);
-        }
-
-        // Inisialisasi data toko awal jika database kosong
-        if (tokoRepository.count() == 0) {
-            String[][] dataAwal = {
-                    {"6082", "GUARDIAN BALIKPAPAN SUPERBLOCK", "guardian_superblock@dfiretailgroup.com"},
-                    {"6548", "GUARDIAN BALIKPAPAN PLAZA", "grdbppn@dfiretailgroup.com"},
-                    {"6574", "GUARDIAN HERO BALIKPAPAN FANTASI 2", "guardian_hfantasy@dfiretailgroup.com"},
-                    {"6820", "GUARDIAN LIVING PLAZA BALIKPAPAN", "gpbalikp@dfiretailgroup.com"},
-                    {"6866", "GUARDIAN MALL PENTACITY SHOPPING VENUE", "guardian_nak6866@dfiretailgroup.com"}
-            };
-            for (String[] t : dataAwal) {
-                Toko tokoBaru = new Toko();
-                tokoBaru.setStoreCode(t[0]);
-                tokoBaru.setStoreName(t[1]);
-                tokoBaru.setEmail(t[2]);
-                tokoBaru.setPassword("123456");
-                tokoRepository.save(tokoBaru);
+        try {
+            // Inisialisasi akun Area Manager default jika belum ada di database
+            if (adminConfigRepository.count() == 0) {
+                AdminConfig amDefault = new AdminConfig();
+                amDefault.setUsername("effi");
+                amDefault.setPassword("123");
+                adminConfigRepository.save(amDefault);
             }
-        } else {
-            for (Toko t : tokoRepository.findAll()) {
-                if (t.getPassword() == null || t.getPassword().trim().isEmpty()) {
-                    t.setPassword("123456");
-                    tokoRepository.save(t);
+
+            // Inisialisasi data toko awal jika database kosong
+            if (tokoRepository.count() == 0) {
+                String[][] dataAwal = {
+                        {"6082", "GUARDIAN BALIKPAPAN SUPERBLOCK", "guardian_superblock@dfiretailgroup.com"},
+                        {"6548", "GUARDIAN BALIKPAPAN PLAZA", "grdbppn@dfiretailgroup.com"},
+                        {"6574", "GUARDIAN HERO BALIKPAPAN FANTASI 2", "guardian_hfantasy@dfiretailgroup.com"},
+                        {"6820", "GUARDIAN LIVING PLAZA BALIKPAPAN", "gpbalikp@dfiretailgroup.com"},
+                        {"6866", "GUARDIAN MALL PENTACITY SHOPPING VENUE", "guardian_nak6866@dfiretailgroup.com"}
+                };
+                for (String[] t : dataAwal) {
+                    Toko tokoBaru = new Toko();
+                    tokoBaru.setStoreCode(t[0]);
+                    tokoBaru.setStoreName(t[1]);
+                    tokoBaru.setEmail(t[2]);
+                    tokoBaru.setPassword("123456");
+                    tokoRepository.save(tokoBaru);
+                }
+            } else {
+                for (Toko t : tokoRepository.findAll()) {
+                    if (t.getPassword() == null || t.getPassword().trim().isEmpty()) {
+                        t.setPassword("123456");
+                        tokoRepository.save(t);
+                    }
                 }
             }
+        } catch (Exception e) {
+            System.err.println("Init data awal dilewati: " + e.getMessage());
         }
     }
 
