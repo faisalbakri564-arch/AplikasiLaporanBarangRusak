@@ -22,6 +22,7 @@ import org.springframework.web.multipart.MultipartFile;
 import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpSession;
 
+import org.apache.poi.common.usermodel.HyperlinkType;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -250,7 +251,7 @@ public class StoreController {
         return true;
     }
 
-    // Helper Format Teks Periode untuk Header Excel AM
+    // Helper Format Teks Periode untuk Header Excel
     private String buildPeriodeLabel(String filter, String startDate, String endDate) {
         Locale idLocale = new Locale("id", "ID");
         DateTimeFormatter fullFmt = DateTimeFormatter.ofPattern("d MMMM yyyy", idLocale);
@@ -289,7 +290,7 @@ public class StoreController {
     }
 
     // ==========================================
-    // DASHBOARD AM - FILTER TANGGAL & REKAP LDC
+    // DASHBOARD AM - FILTER TANGGAL & REKAP LDC (DIKALI QTY)
     // ==========================================
     @GetMapping("/dashboard-am")
     public String dashboardAM(@RequestParam(value = "filter", defaultValue = "semua") String filter,
@@ -319,23 +320,24 @@ public class StoreController {
         Map<String, Double> mapTotalLdcPerToko = new HashMap<>();
 
         for (Laporan l : laporanFiltered) {
-            double hargaItem = l.getHarga() != null ? l.getHarga() : 0;
-            double ldcItem = l.getLdc() != null ? l.getLdc() : 0;
+            int qty = l.getQty();
+            double totalHargaItem = (l.getHarga() != null ? l.getHarga() : 0) * qty;
+            double totalLdcItem = (l.getLdc() != null ? l.getLdc() : 0) * qty;
 
             if ("Write Off".equalsIgnoreCase(l.getJenisAjuan())) {
-                totalWO += hargaItem;
-                totalLdcWO += ldcItem;
+                totalWO += totalHargaItem;
+                totalLdcWO += totalLdcItem;
             } else if ("Markdown".equalsIgnoreCase(l.getJenisAjuan())) {
-                totalMarkdown += hargaItem;
-                totalLdcMarkdown += ldcItem;
+                totalMarkdown += totalHargaItem;
+                totalLdcMarkdown += totalLdcItem;
             }
 
             String store = l.getStoreCode();
             mapLaporanPerToko.putIfAbsent(store, new ArrayList<>());
             mapLaporanPerToko.get(store).add(l);
 
-            mapTotalPerToko.put(store, mapTotalPerToko.getOrDefault(store, 0.0) + hargaItem);
-            mapTotalLdcPerToko.put(store, mapTotalLdcPerToko.getOrDefault(store, 0.0) + ldcItem);
+            mapTotalPerToko.put(store, mapTotalPerToko.getOrDefault(store, 0.0) + totalHargaItem);
+            mapTotalLdcPerToko.put(store, mapTotalLdcPerToko.getOrDefault(store, 0.0) + totalLdcItem);
         }
 
         Map<String, String> mapNamaToko = new HashMap<>();
@@ -398,7 +400,7 @@ public class StoreController {
     }
 
     // ==========================================
-    // EXPORT EXCEL AM (SHEET 1: SUMMARY APPROVED + SHEET 2: DETAIL)
+    // EXPORT EXCEL AM (SHEET 1: SUMMARY AREA | SHEET 2: WRITE OFF | SHEET 3: MARKDOWN)
     // ==========================================
     @GetMapping("/am/export-excel")
     public ResponseEntity<byte[]> exportToExcelAM(@RequestParam(value = "filter", defaultValue = "semua") String filter,
@@ -410,9 +412,17 @@ public class StoreController {
         }
 
         List<Laporan> filteredList = new ArrayList<>();
+        List<Laporan> writeOffList = new ArrayList<>();
+        List<Laporan> markdownList = new ArrayList<>();
+
         for (Laporan lap : laporanRepository.findAll()) {
             if (isMatchDateFilter(lap.getTanggalInput(), filter, startDate, endDate)) {
                 filteredList.add(lap);
+                if ("Write Off".equalsIgnoreCase(lap.getJenisAjuan())) {
+                    writeOffList.add(lap);
+                } else if ("Markdown".equalsIgnoreCase(lap.getJenisAjuan())) {
+                    markdownList.add(lap);
+                }
             }
         }
 
@@ -428,12 +438,12 @@ public class StoreController {
         for (Laporan lap : filteredList) {
             if ("Approved".equalsIgnoreCase(lap.getStatusApprove())) {
                 String code = lap.getStoreCode();
-                double nilaiLdc = lap.getLdc() != null ? lap.getLdc() : 0.0;
+                double totalLdc = (lap.getLdc() != null ? lap.getLdc() : 0.0) * lap.getQty();
 
                 if ("Write Off".equalsIgnoreCase(lap.getJenisAjuan())) {
-                    approvedWoPerToko.put(code, approvedWoPerToko.getOrDefault(code, 0.0) + nilaiLdc);
+                    approvedWoPerToko.put(code, approvedWoPerToko.getOrDefault(code, 0.0) + totalLdc);
                 } else if ("Markdown".equalsIgnoreCase(lap.getJenisAjuan())) {
-                    approvedMdPerToko.put(code, approvedMdPerToko.getOrDefault(code, 0.0) + nilaiLdc);
+                    approvedMdPerToko.put(code, approvedMdPerToko.getOrDefault(code, 0.0) + totalLdc);
                 }
             }
         }
@@ -482,11 +492,14 @@ public class StoreController {
             numCellStyle.setDataFormat(numFmt);
             setThinBorders(numCellStyle);
 
+            String periodeLabel = buildPeriodeLabel(filter, startDate, endDate);
+
+            // SHEET 1: SUMMARY AREA
             Sheet summarySheet = workbook.createSheet("Summary Area");
 
             Row rowPeriode = summarySheet.createRow(0);
             Cell cellPeriode = rowPeriode.createCell(0);
-            cellPeriode.setCellValue("PERIODE : " + buildPeriodeLabel(filter, startDate, endDate));
+            cellPeriode.setCellValue("PERIODE : " + periodeLabel);
             cellPeriode.setCellStyle(periodeStyle);
 
             String[] summaryHeaders = {"No", "Code", "Store", "Ajuan WO", "Ajuan Markdown 50%", "Total"};
@@ -576,8 +589,13 @@ public class StoreController {
                 cellGrandTotal.setCellValue(0);
             }
 
-            Sheet detailSheet = workbook.createSheet("Detail Laporan");
-            populateDetailSheet(detailSheet, workbook, filteredList, mapNamaToko);
+            // SHEET 2: WRITE OFF (Terpisah & Berisi Link Foto)
+            Sheet woSheet = workbook.createSheet("Write Off");
+            populateDetailSheet(woSheet, workbook, writeOffList, mapNamaToko, "WRITE OFF", periodeLabel);
+
+            // SHEET 3: MARKDOWN (Terpisah & Berisi Link Foto)
+            Sheet mdSheet = workbook.createSheet("Markdown");
+            populateDetailSheet(mdSheet, workbook, markdownList, mapNamaToko, "MARKDOWN", periodeLabel);
 
             workbook.setForceFormulaRecalculation(true);
             workbook.write(out);
@@ -603,20 +621,76 @@ public class StoreController {
         style.setBorderRight(BorderStyle.THIN);
     }
 
-    private void populateDetailSheet(Sheet sheet, Workbook workbook, List<Laporan> listData, Map<String, String> mapNamaToko) {
-        String[] columns = {
-                "Tanggal", "Kode Toko", "Nama Toko", "PLU", "Nama Barang",
-                "Expired Date", "Keterangan Rusak", "Jenis Ajuan",
-                "LDC (Beli)", "Harga (Jual)", "Pengaju", "Status", "Reason Reject"
-        };
-        int[] colWidths = {14, 12, 32, 12, 35, 14, 28, 15, 16, 16, 18, 14, 30};
+    private void populateDetailSheet(Sheet sheet, Workbook workbook, List<Laporan> listData,
+                                     Map<String, String> mapNamaToko, String kategoriJudul, String periodeLabel) {
+        DataFormat dataFormat = workbook.createDataFormat();
+        short numFmt = dataFormat.getFormat("#,##0");
+
+        Font boldFont = workbook.createFont();
+        boldFont.setBold(true);
+
+        Font linkFont = workbook.createFont();
+        linkFont.setUnderline(Font.U_SINGLE);
+        linkFont.setColor(IndexedColors.BLUE.getIndex());
+
+        CellStyle infoStyle = workbook.createCellStyle();
+        infoStyle.setFont(boldFont);
 
         CellStyle headerStyle = workbook.createCellStyle();
-        Font font = workbook.createFont();
-        font.setBold(true);
-        headerStyle.setFont(font);
+        headerStyle.setFont(boldFont);
+        headerStyle.setFillForegroundColor(IndexedColors.GOLD.getIndex());
+        headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        headerStyle.setAlignment(HorizontalAlignment.CENTER);
+        headerStyle.setVerticalAlignment(VerticalAlignment.CENTER);
+        setThinBorders(headerStyle);
 
-        Row header = sheet.createRow(0);
+        CellStyle centerStyle = workbook.createCellStyle();
+        centerStyle.setAlignment(HorizontalAlignment.CENTER);
+        setThinBorders(centerStyle);
+
+        CellStyle leftStyle = workbook.createCellStyle();
+        leftStyle.setAlignment(HorizontalAlignment.LEFT);
+        setThinBorders(leftStyle);
+
+        CellStyle numStyle = workbook.createCellStyle();
+        numStyle.setAlignment(HorizontalAlignment.RIGHT);
+        numStyle.setDataFormat(numFmt);
+        setThinBorders(numStyle);
+
+        CellStyle totalLabelStyle = workbook.createCellStyle();
+        totalLabelStyle.setFont(boldFont);
+        totalLabelStyle.setFillForegroundColor(IndexedColors.GOLD.getIndex());
+        totalLabelStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        totalLabelStyle.setAlignment(HorizontalAlignment.CENTER);
+        setThinBorders(totalLabelStyle);
+
+        CellStyle totalNumStyle = workbook.createCellStyle();
+        totalNumStyle.setFont(boldFont);
+        totalNumStyle.setFillForegroundColor(IndexedColors.GOLD.getIndex());
+        totalNumStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        totalNumStyle.setAlignment(HorizontalAlignment.RIGHT);
+        totalNumStyle.setDataFormat(numFmt);
+        setThinBorders(totalNumStyle);
+
+        CellStyle linkStyle = workbook.createCellStyle();
+        linkStyle.setFont(linkFont);
+        linkStyle.setAlignment(HorizontalAlignment.LEFT);
+        setThinBorders(linkStyle);
+
+        Row titleRow = sheet.createRow(0);
+        Cell titleCell = titleRow.createCell(0);
+        titleCell.setCellValue("DETAIL AJUAN " + kategoriJudul + " | PERIODE: " + periodeLabel);
+        titleCell.setCellStyle(infoStyle);
+
+        String[] columns = {
+                "No", "Tanggal", "Kode Toko", "Nama Toko", "PLU / Article", "Nama Barang",
+                "Expired Date", "Qty", "LDC Satuan", "Total LDC", "Harga Satuan (RSP)", "Total Harga",
+                "Keterangan Rusak", "Pengaju", "Status", "Reason Reject", "Link Foto Barang"
+        };
+        int[] colWidths = {6, 13, 12, 32, 15, 35, 14, 8, 15, 16, 18, 18, 28, 18, 13, 25, 45};
+
+        Row header = sheet.createRow(1);
+        header.setHeightInPoints(22);
         for (int i = 0; i < columns.length; i++) {
             Cell cell = header.createCell(i);
             cell.setCellValue(columns[i]);
@@ -624,26 +698,143 @@ public class StoreController {
             sheet.setColumnWidth(i, colWidths[i] * 256);
         }
 
-        int rowNum = 1;
+        CreationHelper createHelper = workbook.getCreationHelper();
+        int rowNum = 2;
+        int noUrut = 1;
+
         for (Laporan lap : listData) {
-            Row row = sheet.createRow(rowNum++);
-            row.createCell(0).setCellValue(lap.getTanggalInput() != null ? lap.getTanggalInput().toString() : "-");
-            row.createCell(1).setCellValue(lap.getStoreCode() != null ? lap.getStoreCode() : "-");
-            row.createCell(2).setCellValue(mapNamaToko.getOrDefault(lap.getStoreCode(), "Toko Tidak Dikenal"));
-            row.createCell(3).setCellValue(lap.getPlu() != null ? lap.getPlu() : "-");
-            row.createCell(4).setCellValue(lap.getNamaBarang() != null ? lap.getNamaBarang() : "-");
-            row.createCell(5).setCellValue(lap.getExpiredDate() != null ? lap.getExpiredDate() : "-");
-            row.createCell(6).setCellValue(lap.getKeterangan() != null ? lap.getKeterangan() : "-");
-            row.createCell(7).setCellValue(lap.getJenisAjuan() != null ? lap.getJenisAjuan() : "-");
-            row.createCell(8).setCellValue(lap.getLdc() != null ? lap.getLdc() : 0.0);
-            row.createCell(9).setCellValue(lap.getHarga() != null ? lap.getHarga() : 0.0);
-            row.createCell(10).setCellValue(lap.getNamaPengaju() != null ? lap.getNamaPengaju() : "-");
-            row.createCell(11).setCellValue(lap.getStatusApprove() != null ? lap.getStatusApprove() : "-");
-            row.createCell(12).setCellValue(lap.getRejectReason() != null ? lap.getRejectReason() : "-");
+            Row row = sheet.createRow(rowNum);
+            int excelRow = rowNum + 1;
+            int qty = lap.getQty();
+            double ldcSatuan = lap.getLdc() != null ? lap.getLdc() : 0.0;
+            double hargaSatuan = lap.getHarga() != null ? lap.getHarga() : 0.0;
+
+            Cell cNo = row.createCell(0);
+            cNo.setCellValue(noUrut++);
+            cNo.setCellStyle(centerStyle);
+
+            Cell cTgl = row.createCell(1);
+            cTgl.setCellValue(lap.getTanggalInput() != null ? lap.getTanggalInput().toString() : "-");
+            cTgl.setCellStyle(centerStyle);
+
+            Cell cKode = row.createCell(2);
+            cKode.setCellValue(lap.getStoreCode() != null ? lap.getStoreCode() : "-");
+            cKode.setCellStyle(centerStyle);
+
+            Cell cToko = row.createCell(3);
+            cToko.setCellValue(mapNamaToko.getOrDefault(lap.getStoreCode(), "Toko Tidak Dikenal"));
+            cToko.setCellStyle(leftStyle);
+
+            Cell cPlu = row.createCell(4);
+            cPlu.setCellValue(lap.getPlu() != null ? lap.getPlu() : "-");
+            cPlu.setCellStyle(centerStyle);
+
+            Cell cBarang = row.createCell(5);
+            cBarang.setCellValue(lap.getNamaBarang() != null ? lap.getNamaBarang() : "-");
+            cBarang.setCellStyle(leftStyle);
+
+            Cell cExp = row.createCell(6);
+            cExp.setCellValue((lap.getExpiredDate() != null && !lap.getExpiredDate().isEmpty()) ? lap.getExpiredDate() : "-");
+            cExp.setCellStyle(centerStyle);
+
+            Cell cQty = row.createCell(7);
+            cQty.setCellValue(qty);
+            cQty.setCellStyle(numStyle);
+
+            Cell cLdc = row.createCell(8);
+            cLdc.setCellValue(ldcSatuan);
+            cLdc.setCellStyle(numStyle);
+
+            // Kolom J (index 9): Total LDC = Qty (H) * LDC Satuan (I)
+            Cell cTotalLdc = row.createCell(9);
+            cTotalLdc.setCellFormula("H" + excelRow + "*I" + excelRow);
+            cTotalLdc.setCellStyle(numStyle);
+
+            Cell cHarga = row.createCell(10);
+            cHarga.setCellValue(hargaSatuan);
+            cHarga.setCellStyle(numStyle);
+
+            // Kolom L (index 11): Total Harga = Qty (H) * Harga Satuan (K)
+            Cell cTotalHarga = row.createCell(11);
+            cTotalHarga.setCellFormula("H" + excelRow + "*K" + excelRow);
+            cTotalHarga.setCellStyle(numStyle);
+
+            Cell cKet = row.createCell(12);
+            cKet.setCellValue(lap.getKeterangan() != null ? lap.getKeterangan() : "-");
+            cKet.setCellStyle(leftStyle);
+
+            Cell cPengaju = row.createCell(13);
+            cPengaju.setCellValue(lap.getNamaPengaju() != null ? lap.getNamaPengaju() : "-");
+            cPengaju.setCellStyle(leftStyle);
+
+            Cell cStatus = row.createCell(14);
+            cStatus.setCellValue(lap.getStatusApprove() != null ? lap.getStatusApprove() : "-");
+            cStatus.setCellStyle(centerStyle);
+
+            Cell cReject = row.createCell(15);
+            cReject.setCellValue((lap.getRejectReason() != null && !lap.getRejectReason().isEmpty()) ? lap.getRejectReason() : "-");
+            cReject.setCellStyle(leftStyle);
+
+            // Kolom Q (index 16): Link Foto Barang (Hyperlink agar file tetap ringan)
+            Cell cFoto = row.createCell(16);
+            String fotoUrl = lap.getFotoPath();
+            if (fotoUrl != null && (fotoUrl.startsWith("http://") || fotoUrl.startsWith("https://"))) {
+                cFoto.setCellValue(fotoUrl);
+                try {
+                    Hyperlink hyperlink = createHelper.createHyperlink(HyperlinkType.URL);
+                    hyperlink.setAddress(fotoUrl);
+                    cFoto.setHyperlink(hyperlink);
+                    cFoto.setCellStyle(linkStyle);
+                } catch (Exception e) {
+                    cFoto.setCellStyle(leftStyle);
+                }
+            } else {
+                cFoto.setCellValue("-");
+                cFoto.setCellStyle(centerStyle);
+            }
+
+            rowNum++;
+        }
+
+        // Baris TOTAL di bagian bawah sheet
+        int lastDataRow = rowNum;
+        Row totalRow = sheet.createRow(rowNum);
+        totalRow.setHeightInPoints(22);
+
+        for (int col = 0; col <= 6; col++) {
+            Cell c = totalRow.createCell(col);
+            if (col == 0) c.setCellValue("TOTAL " + kategoriJudul);
+            c.setCellStyle(totalLabelStyle);
+        }
+        sheet.addMergedRegion(new CellRangeAddress(rowNum, rowNum, 0, 6));
+
+        Cell cSumQty = totalRow.createCell(7);
+        cSumQty.setCellStyle(totalNumStyle);
+        cSumQty.setCellFormula(lastDataRow >= 3 ? "SUM(H3:H" + lastDataRow + ")" : "0");
+
+        Cell cBlankLdc = totalRow.createCell(8);
+        cBlankLdc.setCellStyle(totalLabelStyle);
+
+        Cell cSumTotalLdc = totalRow.createCell(9);
+        cSumTotalLdc.setCellStyle(totalNumStyle);
+        cSumTotalLdc.setCellFormula(lastDataRow >= 3 ? "SUM(J3:J" + lastDataRow + ")" : "0");
+
+        Cell cBlankHarga = totalRow.createCell(10);
+        cBlankHarga.setCellStyle(totalLabelStyle);
+
+        Cell cSumTotalHarga = totalRow.createCell(11);
+        cSumTotalHarga.setCellStyle(totalNumStyle);
+        cSumTotalHarga.setCellFormula(lastDataRow >= 3 ? "SUM(L3:L" + lastDataRow + ")" : "0");
+
+        for (int col = 12; col <= 16; col++) {
+            Cell c = totalRow.createCell(col);
+            c.setCellStyle(totalLabelStyle);
         }
     }
 
-    // EXPORT EXCEL KHUSUS TOKO
+    // ==========================================
+    // EXPORT EXCEL KHUSUS TOKO (SHEET 1: SUMMARY TOKO | SHEET 2: WRITE OFF | SHEET 3: MARKDOWN)
+    // ==========================================
     @GetMapping("/toko/export-excel")
     public ResponseEntity<byte[]> exportToExcelToko(@RequestParam(value = "startDate", required = false) String startDate,
                                                     @RequestParam(value = "endDate", required = false) String endDate,
@@ -653,11 +844,31 @@ public class StoreController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        List<Laporan> filteredList = new ArrayList<>();
+        List<Laporan> writeOffList = new ArrayList<>();
+        List<Laporan> markdownList = new ArrayList<>();
+
+        int qtyWo = 0, qtyMd = 0;
+        double ldcWo = 0.0, ldcMd = 0.0;
+        double hargaWo = 0.0, hargaMd = 0.0;
+
         for (Laporan lap : laporanRepository.findAll()) {
             if (storeCode.equals(lap.getStoreCode()) &&
                     isMatchDateFilter(lap.getTanggalInput(), "semua", startDate, endDate)) {
-                filteredList.add(lap);
+                int q = lap.getQty();
+                double ldcTotal = (lap.getLdc() != null ? lap.getLdc() : 0.0) * q;
+                double hargaTotal = (lap.getHarga() != null ? lap.getHarga() : 0.0) * q;
+
+                if ("Write Off".equalsIgnoreCase(lap.getJenisAjuan())) {
+                    writeOffList.add(lap);
+                    qtyWo += q;
+                    ldcWo += ldcTotal;
+                    hargaWo += hargaTotal;
+                } else if ("Markdown".equalsIgnoreCase(lap.getJenisAjuan())) {
+                    markdownList.add(lap);
+                    qtyMd += q;
+                    ldcMd += ldcTotal;
+                    hargaMd += hargaTotal;
+                }
             }
         }
 
@@ -666,12 +877,103 @@ public class StoreController {
             mapNamaToko.put(t.getStoreCode(), t.getStoreName());
         }
 
+        String namaToko = mapNamaToko.getOrDefault(storeCode, storeCode);
+        String periodeLabel = buildPeriodeLabel("semua", startDate, endDate);
+
         try (Workbook workbook = new XSSFWorkbook();
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 
-            Sheet sheet = workbook.createSheet("Rekap Laporan Toko");
-            populateDetailSheet(sheet, workbook, filteredList, mapNamaToko);
+            DataFormat dataFormat = workbook.createDataFormat();
+            short numFmt = dataFormat.getFormat("#,##0");
 
+            Font boldFont = workbook.createFont();
+            boldFont.setBold(true);
+
+            CellStyle titleStyle = workbook.createCellStyle();
+            titleStyle.setFont(boldFont);
+
+            CellStyle goldHeaderStyle = workbook.createCellStyle();
+            goldHeaderStyle.setFont(boldFont);
+            goldHeaderStyle.setFillForegroundColor(IndexedColors.GOLD.getIndex());
+            goldHeaderStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            goldHeaderStyle.setAlignment(HorizontalAlignment.CENTER);
+            setThinBorders(goldHeaderStyle);
+
+            CellStyle leftStyle = workbook.createCellStyle();
+            leftStyle.setAlignment(HorizontalAlignment.LEFT);
+            setThinBorders(leftStyle);
+
+            CellStyle numStyle = workbook.createCellStyle();
+            numStyle.setAlignment(HorizontalAlignment.RIGHT);
+            numStyle.setDataFormat(numFmt);
+            setThinBorders(numStyle);
+
+            CellStyle goldNumStyle = workbook.createCellStyle();
+            goldNumStyle.setFont(boldFont);
+            goldNumStyle.setFillForegroundColor(IndexedColors.GOLD.getIndex());
+            goldNumStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            goldNumStyle.setAlignment(HorizontalAlignment.RIGHT);
+            goldNumStyle.setDataFormat(numFmt);
+            setThinBorders(goldNumStyle);
+
+            // SHEET 1: SUMMARY TOKO
+            Sheet summarySheet = workbook.createSheet("Summary Toko");
+            Row r0 = summarySheet.createRow(0);
+            Cell c0 = r0.createCell(0);
+            c0.setCellValue("SUMMARY LAPORAN TOKO: " + storeCode + " - " + namaToko + " (" + periodeLabel + ")");
+            c0.setCellStyle(titleStyle);
+
+            String[] headersSum = {"Jenis Ajuan", "Total Qty", "Total LDC (Beli)", "Total Harga (Jual)"};
+            int[] widthsSum = {24, 14, 20, 20};
+            Row rHeader = summarySheet.createRow(2);
+            rHeader.setHeightInPoints(22);
+            for (int i = 0; i < headersSum.length; i++) {
+                Cell cell = rHeader.createCell(i);
+                cell.setCellValue(headersSum[i]);
+                cell.setCellStyle(goldHeaderStyle);
+                summarySheet.setColumnWidth(i, widthsSum[i] * 256);
+            }
+
+            Row rWo = summarySheet.createRow(3);
+            rWo.createCell(0).setCellValue("Write Off");
+            rWo.getCell(0).setCellStyle(leftStyle);
+            rWo.createCell(1).setCellValue(qtyWo);
+            rWo.getCell(1).setCellStyle(numStyle);
+            rWo.createCell(2).setCellValue(ldcWo);
+            rWo.getCell(2).setCellStyle(numStyle);
+            rWo.createCell(3).setCellValue(hargaWo);
+            rWo.getCell(3).setCellStyle(numStyle);
+
+            Row rMd = summarySheet.createRow(4);
+            rMd.createCell(0).setCellValue("Markdown");
+            rMd.getCell(0).setCellStyle(leftStyle);
+            rMd.createCell(1).setCellValue(qtyMd);
+            rMd.getCell(1).setCellStyle(numStyle);
+            rMd.createCell(2).setCellValue(ldcMd);
+            rMd.getCell(2).setCellStyle(numStyle);
+            rMd.createCell(3).setCellValue(hargaMd);
+            rMd.getCell(3).setCellStyle(numStyle);
+
+            Row rTot = summarySheet.createRow(5);
+            rTot.setHeightInPoints(22);
+            rTot.createCell(0).setCellValue("TOTAL");
+            rTot.getCell(0).setCellStyle(goldHeaderStyle);
+            rTot.createCell(1).setCellFormula("SUM(B4:B5)");
+            rTot.getCell(1).setCellStyle(goldNumStyle);
+            rTot.createCell(2).setCellFormula("SUM(C4:C5)");
+            rTot.getCell(2).setCellStyle(goldNumStyle);
+            rTot.createCell(3).setCellFormula("SUM(D4:D5)");
+            rTot.getCell(3).setCellStyle(goldNumStyle);
+
+            // SHEET 2: WRITE OFF
+            Sheet woSheet = workbook.createSheet("Write Off");
+            populateDetailSheet(woSheet, workbook, writeOffList, mapNamaToko, "WRITE OFF", periodeLabel);
+
+            // SHEET 3: MARKDOWN
+            Sheet mdSheet = workbook.createSheet("Markdown");
+            populateDetailSheet(mdSheet, workbook, markdownList, mapNamaToko, "MARKDOWN", periodeLabel);
+
+            workbook.setForceFormulaRecalculation(true);
             workbook.write(out);
             byte[] bytes = out.toByteArray();
 
@@ -814,13 +1116,14 @@ public class StoreController {
     }
 
     // ==========================================
-    // SUBMIT LAPORAN - OTOMATIS SIMPAN TITLE/ARTICLE DARI HASIL SCAN BARCODE
+    // SUBMIT LAPORAN - SIMPAN QTY & URL FOTO SUPABASE
     // ==========================================
     @PostMapping("/submit-laporan")
     public String submitLaporan(
             @RequestParam("foto") MultipartFile foto,
             @RequestParam("plu") String plu,
             @RequestParam("namaBarang") String namaBarang,
+            @RequestParam(value = "qty", defaultValue = "1") Integer qty,
             @RequestParam(value = "expiredDate", required = false) String expiredDate,
             @RequestParam(value = "ldc", defaultValue = "0") String ldc,
             @RequestParam(value = "harga", defaultValue = "0") String harga,
@@ -854,6 +1157,7 @@ public class StoreController {
             lap.setStoreCode(storeCode);
             lap.setPlu(resolvedTitle);
             lap.setNamaBarang(namaBarang);
+            lap.setQty((qty != null && qty > 0) ? qty : 1);
             lap.setExpiredDate(expiredDate);
             lap.setLdc(ldcAngka);
             lap.setHarga(hargaAngka);
