@@ -18,20 +18,24 @@ public class Laporan {
     private String layakJual;
     private String jenisAjuan; // Write Off atau Markdown
     private String namaPengaju;
-    private String fotoPath; // Lokasi file foto disimpan
+    private String fotoPath; // URL file foto di Supabase Storage
 
-    // --- TAMBAHAN BARU UNTUK EXPIRED DAN LDC ---
+    @Column(name = "qty")
+    private Integer qty = 1;
+
     @Column(name = "expired_date")
     private String expiredDate;
 
     @Column(name = "ldc")
     private Double ldc;
-    // -------------------------------------------
 
-    private String statusApprove = "Pending"; // Status awal
-    private LocalDate tanggalInput = LocalDate.now(); // Tanggal hari ini otomatis
+    @Column(name = "reject_reason")
+    private String rejectReason;
 
-    // --- GETTER & SETTER (Wajib ada agar Spring Boot bisa membaca data) ---
+    private String statusApprove = "Pending";
+    private LocalDate tanggalInput = LocalDate.now();
+
+    // --- GETTER & SETTER ---
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -46,6 +50,13 @@ public class Laporan {
 
     public Double getHarga() { return harga; }
     public void setHarga(Double harga) { this.harga = harga; }
+
+    public Integer getQty() {
+        return (qty != null && qty > 0) ? qty : 1;
+    }
+    public void setQty(Integer qty) {
+        this.qty = (qty != null && qty > 0) ? qty : 1;
+    }
 
     public String getKeterangan() { return keterangan; }
     public void setKeterangan(String keterangan) { this.keterangan = keterangan; }
@@ -68,14 +79,11 @@ public class Laporan {
     public LocalDate getTanggalInput() { return tanggalInput; }
     public void setTanggalInput(LocalDate tanggalInput) { this.tanggalInput = tanggalInput; }
 
-    // --- GETTER & SETTER TAMBAHAN ---
     public String getExpiredDate() { return expiredDate; }
     public void setExpiredDate(String expiredDate) { this.expiredDate = expiredDate; }
 
     public Double getLdc() { return ldc; }
     public void setLdc(Double ldc) { this.ldc = ldc; }
-    @Column(name = "reject_reason")
-    private String rejectReason;
 
     public String getRejectReason() { return rejectReason; }
     public void setRejectReason(String rejectReason) { this.rejectReason = rejectReason; }
