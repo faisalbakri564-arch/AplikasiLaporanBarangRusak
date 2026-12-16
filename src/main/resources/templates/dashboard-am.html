@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <title>Dashboard Area Manager</title>
     <style>
+        * { box-sizing: border-box; }
         body { font-family: Arial, sans-serif; background: #f4f4f4; margin: 0; display: flex; height: 100vh; }
         .sidebar { width: 250px; background: #2c3e50; color: white; display: flex; flex-direction: column; padding: 20px; flex-shrink: 0; }
         .sidebar h3 { color: #f26522; margin-top: 0; text-align: center; }
@@ -58,13 +59,18 @@
         }
         .store-body { padding: 20px; overflow-x: auto; }
 
+        .qty-badge { display: inline-block; background: #eef6ff; color: #1c3d5a; border: 1px solid #b8daff; font-weight: bold; padding: 3px 8px; border-radius: 4px; }
+        .sub-unit { display: block; font-size: 11px; color: #666; font-weight: normal; margin-top: 2px; }
+        .foto-link { display: inline-block; font-size: 11px; color: #007bff; text-decoration: none; margin-top: 3px; font-weight: bold; }
+        .foto-link:hover { text-decoration: underline; }
+
         .btn-approve { background: #4CAF50; color: white; padding: 6px 10px; border-radius: 4px; text-decoration: none; font-size: 12px; font-weight: bold; display: inline-block; margin-bottom: 4px; }
         .btn-reject { background: #d9534f; color: white; padding: 6px 10px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: bold; display: inline-block; }
         .status-approved { color: green; font-weight: bold; }
         .status-pending { color: orange; font-weight: bold; }
         .status-rejected { color: #d9534f; font-weight: bold; }
         .reason-text { display: block; font-size: 11px; color: #b52b27; background: #fdecea; padding: 4px 6px; border-radius: 4px; margin-top: 4px; }
-        img.thumb { width: 50px; height: 50px; object-fit: cover; border-radius: 4px; border: 1px solid #ccc; }
+        img.thumb { width: 50px; height: 50px; object-fit: cover; border-radius: 4px; border: 1px solid #ccc; display: block; }
 
         /* Modal Reject */
         .modal-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); justify-content: center; align-items: center; z-index: 1000; }
@@ -197,11 +203,12 @@
                         <th>Tanggal</th>
                         <th>Foto</th>
                         <th>PLU & Barang</th>
+                        <th style="text-align:center;">Qty</th>
                         <th>Expired</th>
                         <th>Keterangan</th>
                         <th>Jenis</th>
-                        <th>Harga Beli (LDC)</th>
-                        <th>Harga Jual</th>
+                        <th>Total LDC (Beli)</th>
+                        <th>Total Harga (Jual)</th>
                         <th>Pengaju</th>
                         <th>Status</th>
                         <th>Aksi</th>
@@ -211,17 +218,35 @@
                     <tr th:each="lap : ${entry.value}">
                         <td th:text="${lap.tanggalInput}"></td>
                         <td>
-                            <a th:href="${lap.fotoPath}" target="_blank">
-                                <img class="thumb" th:src="${lap.fotoPath}" alt="Foto"
-                                     onerror="this.src='https://via.placeholder.com/50?text=No+Img'">
-                            </a>
+                            <div th:if="${lap.fotoPath != null and !lap.fotoPath.isEmpty()}">
+                                <a th:href="${lap.fotoPath}" target="_blank">
+                                    <img class="thumb" th:src="${lap.fotoPath}" alt="Foto"
+                                         onerror="this.src='https://via.placeholder.com/50?text=No+Img'">
+                                </a>
+                                <a th:href="${lap.fotoPath}" target="_blank" class="foto-link">Buka Link</a>
+                            </div>
+                            <span th:unless="${lap.fotoPath != null and !lap.fotoPath.isEmpty()}" style="color:#888;">-</span>
                         </td>
-                        <td><strong th:text="${lap.plu}"></strong><br><span th:text="${lap.namaBarang}" style="font-size: 11px; color:#555;"></span></td>
-                        <td th:text="${lap.expiredDate}"></td>
+                        <td>
+                            <strong th:text="${lap.plu}"></strong><br>
+                            <span th:text="${lap.namaBarang}" style="font-size: 11px; color:#555;"></span>
+                        </td>
+                        <td style="text-align:center;">
+                            <span class="qty-badge" th:text="${lap.qty + ' pcs'}"></span>
+                        </td>
+                        <td th:text="${(lap.expiredDate != null and !lap.expiredDate.isEmpty()) ? lap.expiredDate : '-'}"></td>
                         <td th:text="${lap.keterangan}"></td>
                         <td th:text="${lap.jenisAjuan}"></td>
-                        <td th:text="${'Rp ' + #numbers.formatDecimal(lap.ldc, 0, 'COMMA', 0, 'POINT')}" style="color: #d9534f; font-weight: bold;"></td>
-                        <td th:text="${'Rp ' + #numbers.formatDecimal(lap.harga, 0, 'COMMA', 0, 'POINT')}"></td>
+                        <td style="color: #d9534f; font-weight: bold;">
+                            <span th:text="${'Rp ' + #numbers.formatDecimal((lap.ldc != null ? lap.ldc : 0) * lap.qty, 0, 'COMMA', 0, 'POINT')}"></span>
+                            <span class="sub-unit" th:if="${lap.qty > 1}"
+                                  th:text="${'(@ Rp ' + #numbers.formatDecimal(lap.ldc != null ? lap.ldc : 0, 0, 'COMMA', 0, 'POINT') + ')'}"></span>
+                        </td>
+                        <td>
+                            <span th:text="${'Rp ' + #numbers.formatDecimal((lap.harga != null ? lap.harga : 0) * lap.qty, 0, 'COMMA', 0, 'POINT')}"></span>
+                            <span class="sub-unit" th:if="${lap.qty > 1}"
+                                  th:text="${'(@ Rp ' + #numbers.formatDecimal(lap.harga != null ? lap.harga : 0, 0, 'COMMA', 0, 'POINT') + ')'}"></span>
+                        </td>
                         <td th:text="${lap.namaPengaju}"></td>
                         <td>
                             <span th:if="${lap.statusApprove == 'Approved'}" class="status-approved">Approved</span>
