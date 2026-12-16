@@ -28,7 +28,7 @@
         .card h2 { margin-top: 0; font-size: 20px; color: #222; }
         .form-group { margin-bottom: 15px; position: relative; }
         label { display: block; font-weight: bold; margin-bottom: 6px; color: #333; font-size: 14px; }
-        input[type="text"], input[type="password"], input[type="file"], input[type="date"], select, textarea {
+        input[type="text"], input[type="number"], input[type="password"], input[type="file"], input[type="date"], select, textarea {
             width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px;
         }
 
@@ -82,6 +82,10 @@
         .btn-submit:disabled { background: #999; cursor: not-allowed; }
         .readonly-bg { background-color: #e9ecef; color: #555; }
         .hint { font-size: 12px; color: #666; margin-top: 5px; display: block; line-height: 1.4; }
+        .subtotal-box {
+            margin-top: 6px; padding: 8px 10px; background: #eef6ff; border-left: 4px solid #007bff;
+            border-radius: 4px; font-size: 13px; color: #1c3d5a; font-weight: bold;
+        }
 
         /* Area Kamera Scanner Barcode */
         #scanner-container { display: none; margin-top: 12px; padding: 10px; border: 2px dashed #007bff; border-radius: 6px; background: #f8fbff; width: 100%; }
@@ -134,11 +138,9 @@
 
 <div class="main-content">
     <div class="card">
-        <!-- Notifikasi Ubah Password -->
         <div th:if="${param.pwSuccess != null}" class="alert-pw-ok" th:text="${param.pwSuccess}"></div>
         <div th:if="${param.pwError != null}" class="alert-pw-err" th:text="${param.pwError}"></div>
 
-        <!-- Opsi Ubah atau Biarkan saat masih menggunakan password default 123456 -->
         <div id="defaultPwBanner" th:if="${isDefaultPassword}" class="pw-banner">
             Toko Anda masih menggunakan password default (<strong>123456</strong>). Silakan pilih <strong>Ubah Password</strong> jika ingin menggantinya, atau klik <strong>Biarkan</strong> untuk tetap memakai password default.
             <div class="pw-banner-actions">
@@ -152,16 +154,13 @@
             <div class="form-group">
                 <label>1. Foto Barang Rusak</label>
                 <div class="photo-btn-group">
-                    <!-- Input Kamera Statis (Dipicu langsung lewat label agar Android buka Kamera) -->
                     <label for="kameraInput" class="btn-camera">📷 Ambil Foto (Kamera)</label>
                     <input type="file" id="kameraInput" accept="image/*" capture="environment" class="sr-only-input" onchange="handleFileSelect(this, 'kamera')">
 
-                    <!-- Input Galeri Statis -->
                     <label for="galeriInput" class="btn-gallery">🖼️ Pilih dari Galeri</label>
                     <input type="file" id="galeriInput" accept="image/*" class="sr-only-input" onchange="handleFileSelect(this, 'galeri')">
                 </div>
 
-                <!-- Cadangan Kamera Web Langsung jika Android tetap memaksa buka Galeri -->
                 <button type="button" class="btn-web-cam" onclick="openWebCamera()">🎥 Jepret Langsung via Kamera Browser</button>
 
                 <div id="photo-cam-container">
@@ -173,7 +172,6 @@
                     </div>
                 </div>
 
-                <!-- Input penampung untuk hasil jepretan Kamera Browser -->
                 <input type="file" id="webCamInput" accept="image/*" class="sr-only-input">
 
                 <div id="fileStatus" class="file-status">Belum ada foto dipilih</div>
@@ -206,27 +204,33 @@
             </div>
 
             <div class="form-group">
-                <label>Harga Beli (LDC) - Otomatis</label>
+                <label>Harga Beli Satuan (LDC) - Otomatis</label>
                 <input type="text" id="ldc" name="ldc" class="readonly-bg" readonly required>
             </div>
 
             <div class="form-group">
-                <label>Harga Jual (RSP) - Otomatis</label>
+                <label>Harga Jual Satuan (RSP) - Otomatis</label>
                 <input type="text" id="harga" name="harga" class="readonly-bg" readonly required>
             </div>
 
             <div class="form-group">
-                <label>3. Expired Date (Kosongkan jika tidak ada)</label>
+                <label>3. Jumlah Barang (Qty)</label>
+                <input type="number" id="qty" name="qty" min="1" value="1" required oninput="updateSubtotalPreview()">
+                <div id="subtotalPreview" class="subtotal-box">Total LDC: Rp 0 | Total Harga Jual: Rp 0</div>
+            </div>
+
+            <div class="form-group">
+                <label>4. Expired Date (Kosongkan jika tidak ada)</label>
                 <input type="date" name="expiredDate" id="expiredDate">
             </div>
 
             <div class="form-group">
-                <label>4. Keterangan Rusak</label>
+                <label>5. Keterangan Rusak</label>
                 <textarea name="keterangan" rows="3" required></textarea>
             </div>
 
             <div class="form-group">
-                <label>5. Layak Jual?</label>
+                <label>6. Layak Jual?</label>
                 <select name="layakJual">
                     <option value="Ya">Ya</option>
                     <option value="Tidak">Tidak</option>
@@ -234,7 +238,7 @@
             </div>
 
             <div class="form-group">
-                <label>6. Jenis Ajuan</label>
+                <label>7. Jenis Ajuan</label>
                 <select name="jenisAjuan">
                     <option value="Write Off">Write Off</option>
                     <option value="Markdown">Markdown</option>
@@ -242,7 +246,7 @@
             </div>
 
             <div class="form-group">
-                <label>7. Nama Pengaju</label>
+                <label>8. Nama Pengaju</label>
                 <input type="text" name="namaPengaju" required>
             </div>
             <button type="submit" id="btnSubmit" class="btn-submit">Submit Laporan</button>
@@ -280,6 +284,26 @@
     let isProductValid = false;
     let hasPhotoSelected = false;
     let webCamStream = null;
+    let currentUnitLdc = 0;
+    let currentUnitHarga = 0;
+
+    function formatRupiah(nominal) {
+        return new Intl.NumberFormat('id-ID', {
+            style: 'currency',
+            currency: 'IDR',
+            minimumFractionDigits: 0
+        }).format(nominal || 0);
+    }
+
+    function updateSubtotalPreview() {
+        const qtyInput = document.getElementById("qty");
+        const qty = Math.max(1, parseInt(qtyInput.value, 10) || 1);
+        const totalLdc = currentUnitLdc * qty;
+        const totalHarga = currentUnitHarga * qty;
+        document.getElementById("subtotalPreview").innerText =
+            "Total LDC (" + qty + " pcs): " + formatRupiah(totalLdc) +
+            " | Total Harga Jual: " + formatRupiah(totalHarga);
+    }
 
     window.addEventListener("DOMContentLoaded", () => {
         const banner = document.getElementById("defaultPwBanner");
@@ -342,7 +366,6 @@
         reader.readAsDataURL(file);
     }
 
-    // Kamera Web Langsung (Bypass Android Photo Picker)
     function openWebCamera() {
         stopScanner();
         const container = document.getElementById("photo-cam-container");
@@ -481,21 +504,15 @@
             .then(data => {
                 btnCek.innerText = "Cek";
                 isProductValid = data.found === true;
+                currentUnitHarga = data.harga || 0;
+                currentUnitLdc = data.ldc || 0;
 
                 document.getElementById("titleArticle").value = data.title || "-";
                 document.getElementById("namaBarang").value = data.namaBarang;
+                document.getElementById("harga").value = formatRupiah(currentUnitHarga);
+                document.getElementById("ldc").value = formatRupiah(currentUnitLdc);
 
-                document.getElementById("harga").value = new Intl.NumberFormat('id-ID', {
-                    style: 'currency',
-                    currency: 'IDR',
-                    minimumFractionDigits: 0
-                }).format(data.harga || 0);
-
-                document.getElementById("ldc").value = new Intl.NumberFormat('id-ID', {
-                    style: 'currency',
-                    currency: 'IDR',
-                    minimumFractionDigits: 0
-                }).format(data.ldc || 0);
+                updateSubtotalPreview();
             })
             .catch(() => {
                 btnCek.innerText = "Cek";
@@ -510,6 +527,11 @@
         }
         if (!isProductValid) {
             alert("Produk belum ditemukan! Pastikan Barcode atau Article sudah benar dan klik Cek terlebih dahulu.");
+            return false;
+        }
+        const qtyVal = parseInt(document.getElementById("qty").value, 10);
+        if (!qtyVal || qtyVal < 1) {
+            alert("Jumlah barang (Qty) minimal 1!");
             return false;
         }
         const btn = document.getElementById("btnSubmit");
